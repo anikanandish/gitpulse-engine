@@ -37,9 +37,16 @@ def init_db(db_path: Optional[str] = None) -> None:
                 sender TEXT NOT NULL,
                 summary TEXT NOT NULL,
                 payload TEXT NOT NULL,
+                delivery_id TEXT,
                 created_at TEXT NOT NULL
             )
         """)
+        # Schema migration check: ensure delivery_id column exists
+        cur = conn.execute("PRAGMA table_info(events)")
+        existing_cols = {row["name"] for row in cur.fetchall()}
+        if "delivery_id" not in existing_cols:
+            conn.execute("ALTER TABLE events ADD COLUMN delivery_id TEXT")
+
         conn.execute("""
             CREATE TABLE IF NOT EXISTS dlq_events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -53,8 +60,31 @@ def init_db(db_path: Optional[str] = None) -> None:
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_events_type ON events(event_type)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_events_repo ON events(repository)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_events_delivery ON events(delivery_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_dlq_type ON dlq_events(event_type)")
         conn.commit()
+
+
+def is_duplicate_delivery(delivery_id: Optional[str], db_path: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Check if an event with this GitHub delivery ID has already been recorded."""
+    if not delivery_id:
+        return None
+    init_db(db_path)
+    with get_connection(db_path) as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT id, event_type, repository, sender, summary, created_at, delivery_id
+            FROM events
+            WHERE delivery_id = ?
+            LIMIT 1
+            """,
+            (delivery_id,)
+        )
+        row = cursor.fetchone()
+        if row:
+            return dict(row)
+        return None
 
 
 def save_event(
@@ -64,6 +94,7 @@ def save_event(
     summary: str,
     payload: Dict[str, Any],
     created_at: Optional[str] = None,
+    delivery_id: Optional[str] = None,
     db_path: Optional[str] = None
 ) -> int:
     """Persist an event to the database and return its new row ID."""
@@ -74,10 +105,10 @@ def save_event(
         cursor = conn.cursor()
         cursor.execute(
             """
-            INSERT INTO events (event_type, repository, sender, summary, payload, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO events (event_type, repository, sender, summary, payload, delivery_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (event_type, repository, sender, summary, payload_json, created_at)
+            (event_type, repository, sender, summary, payload_json, delivery_id, created_at)
         )
         conn.commit()
         return cursor.lastrowid
@@ -176,7 +207,7 @@ def get_events(
 
         cursor.execute(
             f"""
-            SELECT id, event_type, repository, sender, summary, created_at
+            SELECT id, event_type, repository, sender, summary, delivery_id, created_at
             FROM events
             {where_clause}
             ORDER BY id DESC
@@ -192,6 +223,7 @@ def get_events(
                 "repository": row["repository"],
                 "sender": row["sender"],
                 "summary": row["summary"],
+                "delivery_id": row["delivery_id"] if "delivery_id" in row.keys() else None,
                 "created_at": row["created_at"],
             }
             for row in rows
@@ -210,7 +242,7 @@ def get_event_by_id(event_id: int, db_path: Optional[str] = None) -> Optional[Di
     with get_connection(db_path) as conn:
         cursor = conn.cursor()
         cursor.execute(
-            "SELECT id, event_type, repository, sender, summary, payload, created_at FROM events WHERE id = ?",
+            "SELECT id, event_type, repository, sender, summary, payload, delivery_id, created_at FROM events WHERE id = ?",
             (event_id,)
         )
         row = cursor.fetchone()
@@ -223,6 +255,7 @@ def get_event_by_id(event_id: int, db_path: Optional[str] = None) -> Optional[Di
             "sender": row["sender"],
             "summary": row["summary"],
             "payload": json.loads(row["payload"]) if row["payload"] else {},
+            "delivery_id": row["delivery_id"] if "delivery_id" in row.keys() else None,
             "created_at": row["created_at"]
         }
 
