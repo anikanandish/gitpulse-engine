@@ -19,6 +19,8 @@
 
 - **Multi-Event Webhook Ingestion**: Supports `push`, `pull_request`, `issues`, `workflow_run`, `release`, and `ping` GitHub events.
 - **HMAC SHA-256 Signature Verification**: Cryptographically verifies incoming payloads via the `X-Hub-Signature-256` header with constant-time comparison.
+- **Webhook Delivery Deduplication & Idempotency**: Automatically indexes `X-GitHub-Delivery` GUIDs to detect and reject duplicate retried deliveries without double-counting metrics.
+- **Non-Blocking Background Tasks & Fan-Out Forwarding**: Responds to webhooks immediately while dispatching alerts and forwarding payloads to downstream URLs (`WEBHOOK_FORWARD_URLS`) asynchronously.
 - **SQLite Persistence Layer**: Persists full event histories and dynamically calculates telemetry metrics across service restarts.
 - **Advanced Query & Filtering API**: Filter event history by `event_type`, `repository`, `sender`, date ranges (`since`/`until`), with full pagination (`limit`/`offset`).
 - **Event Replay & Dead-Letter Queue (DLQ)**: Failed deliveries are captured in the DLQ, and any ingested event can be replayed on-demand via `POST /events/{id}/replay`.
@@ -133,7 +135,11 @@ flowchart TD
 | `GITPULSE_DB_FILE` | `gitpulse.db` | Path to SQLite database file |
 | `DISCORD_WEBHOOK_URL` | *(None)* | Optional Discord channel webhook URL for telemetry alerts |
 | `SLACK_WEBHOOK_URL` | *(None)* | Optional Slack incoming webhook URL for telemetry alerts |
+| `WEBHOOK_FORWARD_URLS` | *(None)* | Comma-separated downstream webhook URLs for fan-out proxying |
 | `MAX_PAYLOAD_SIZE` | `2097152` (2MB) | Maximum allowed webhook request payload size in bytes |
+| `MAX_DISPATCH_RETRIES` | `3` | Maximum retry attempts for failing notification channels |
+| `RETRY_BACKOFF_FACTOR` | `0.5` | Exponential backoff multiplier between delivery retries |
+
 
 ---
 
