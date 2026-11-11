@@ -151,6 +151,19 @@ class GitPulseTestCase(unittest.TestCase):
         self.assertTrue(data2["duplicate"])
         self.assertEqual(data2["event_id"], data1["event_id"])
 
+    def test_webhook_forwarder_dlq_on_failure(self):
+        import notifier
+        old_urls = notifier.WEBHOOK_FORWARD_URLS
+        try:
+            notifier.WEBHOOK_FORWARD_URLS = ["http://127.0.0.1:59998/invalid-forward"]
+            forwards = notifier.forward_webhook("push", {"foo": "bar"}, delivery_id="test-fwd-id")
+            self.assertEqual(forwards, 0)
+            dlq = db.get_dlq_events(limit=5, db_path=self.test_db)
+            self.assertTrue(any(item["channel"] == "webhook_forwarder" for item in dlq))
+        finally:
+            notifier.WEBHOOK_FORWARD_URLS = old_urls
+
+
 
 
 if __name__ == "__main__":
