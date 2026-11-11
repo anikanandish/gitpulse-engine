@@ -8,6 +8,9 @@ from typing import Any, Dict, Optional
 
 DISCORD_WEBHOOK_URL = os.getenv("DISCORD_WEBHOOK_URL")
 SLACK_WEBHOOK_URL = os.getenv("SLACK_WEBHOOK_URL")
+WEBHOOK_FORWARD_URLS = [
+    url.strip() for url in os.getenv("WEBHOOK_FORWARD_URLS", "").split(",") if url.strip()
+]
 MAX_DISPATCH_RETRIES = int(os.getenv("MAX_DISPATCH_RETRIES", "3"))
 RETRY_BACKOFF_FACTOR = float(os.getenv("RETRY_BACKOFF_FACTOR", "0.5"))
 
