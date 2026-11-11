@@ -19,6 +19,8 @@
 
 - **Multi-Event Webhook Ingestion**: Supports `push`, `pull_request`, `issues`, `workflow_run`, `release`, and `ping` GitHub events.
 - **HMAC SHA-256 Signature Verification**: Cryptographically verifies incoming payloads via the `X-Hub-Signature-256` header with constant-time comparison.
+- **Webhook Delivery Deduplication & Idempotency**: Automatically indexes `X-GitHub-Delivery` GUIDs to detect and reject duplicate retried deliveries without double-counting metrics.
+- **Non-Blocking Background Tasks & Fan-Out Forwarding**: Responds to webhooks immediately while dispatching alerts and forwarding payloads to downstream URLs (`WEBHOOK_FORWARD_URLS`) asynchronously.
 - **SQLite Persistence Layer**: Persists full event histories and dynamically calculates telemetry metrics across service restarts.
 - **Advanced Query & Filtering API**: Filter event history by `event_type`, `repository`, `sender`, date ranges (`since`/`until`), with full pagination (`limit`/`offset`).
 - **Event Replay & Dead-Letter Queue (DLQ)**: Failed deliveries are captured in the DLQ, and any ingested event can be replayed on-demand via `POST /events/{id}/replay`.
@@ -133,7 +135,11 @@ flowchart TD
 | `GITPULSE_DB_FILE` | `gitpulse.db` | Path to SQLite database file |
 | `DISCORD_WEBHOOK_URL` | *(None)* | Optional Discord channel webhook URL for telemetry alerts |
 | `SLACK_WEBHOOK_URL` | *(None)* | Optional Slack incoming webhook URL for telemetry alerts |
+| `WEBHOOK_FORWARD_URLS` | *(None)* | Comma-separated downstream webhook URLs for fan-out proxying |
 | `MAX_PAYLOAD_SIZE` | `2097152` (2MB) | Maximum allowed webhook request payload size in bytes |
+| `MAX_DISPATCH_RETRIES` | `3` | Maximum retry attempts for failing notification channels |
+| `RETRY_BACKOFF_FACTOR` | `0.5` | Exponential backoff multiplier between delivery retries |
+
 
 ---
 
@@ -190,6 +196,15 @@ python test_webhook.py workflow_run
 
 # Release event
 python test_webhook.py release
+
+# Ping event
+python test_webhook.py ping
+
+# Test webhook delivery deduplication (sends same GUID twice)
+python test_webhook.py push --dedup
+
+# Simulate burst ingestion (e.g. 10 consecutive events)
+python test_webhook.py push --count 10
 ```
 
 ---
@@ -213,7 +228,10 @@ python test_webhook.py release
 - [x] Event keyword search across multiple fields (`GET /events/search`)
 - [x] Dispatcher delivery retry mechanism with exponential backoff
 - [x] Automated unit test suite & GitHub Actions CI pipeline
+- [x] Webhook idempotency and delivery deduplication (`X-GitHub-Delivery`)
+- [x] Non-blocking background dispatch & webhook fan-out forwarding (`WEBHOOK_FORWARD_URLS`)
 - [ ] Redis / Celery queue for distributed high-load processing
+
 
 
 ---
