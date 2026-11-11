@@ -5,7 +5,7 @@ import json
 import logging
 import os
 from typing import Optional
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, Response
 
 # Configure file logging
@@ -250,7 +250,7 @@ def reset_metrics():
     return {"message": "Telemetry metrics reset successfully", "telemetry": telemetry_data}
 
 @app.post("/webhook")
-async def receive_github_webhook(request: Request):
+async def receive_github_webhook(request: Request, background_tasks: BackgroundTasks):
     payload_body = await request.body()
     payload_size = len(payload_body)
 
