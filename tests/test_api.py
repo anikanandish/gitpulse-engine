@@ -123,6 +123,35 @@ class GitPulseTestCase(unittest.TestCase):
         bad_res = self.client.post("/webhook", content=payload, headers=bad_headers)
         self.assertEqual(bad_res.status_code, 401)
 
+    def test_webhook_delivery_deduplication(self):
+        payload = json.dumps({"action": "created", "release": {"tag_name": "v1.2.0"}}).encode("utf-8")
+        secret = "test_secret_key"
+        signature = "sha256=" + hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+        delivery_guid = "uuid-1234-abcd-5678"
+
+        headers = {
+            "X-Hub-Signature-256": signature,
+            "X-GitHub-Event": "release",
+            "X-GitHub-Delivery": delivery_guid,
+            "Content-Type": "application/json"
+        }
+
+        # First delivery should be accepted and recorded
+        res1 = self.client.post("/webhook", content=payload, headers=headers)
+        self.assertEqual(res1.status_code, 200)
+        data1 = res1.json()
+        self.assertEqual(data1["status"], "success")
+        self.assertEqual(data1["delivery_id"], delivery_guid)
+
+        # Re-delivering same delivery ID must be recognized as duplicate
+        res2 = self.client.post("/webhook", content=payload, headers=headers)
+        self.assertEqual(res2.status_code, 200)
+        data2 = res2.json()
+        self.assertEqual(data2["status"], "already_processed")
+        self.assertTrue(data2["duplicate"])
+        self.assertEqual(data2["event_id"], data1["event_id"])
+
+
 
 if __name__ == "__main__":
     unittest.main()
