@@ -291,6 +291,20 @@ async def receive_github_webhook(request: Request):
             detail="Invalid JSON payload"
         )
 
+    # Webhook Idempotency Check: prevent duplicate event processing
+    if delivery_id:
+        existing_event = db.is_duplicate_delivery(delivery_id)
+        if existing_event:
+            logging.info(f"Duplicate webhook delivery detected: {delivery_id} (already recorded as event #{existing_event['id']})")
+            return {
+                "status": "already_processed",
+                "duplicate": True,
+                "event": existing_event["event_type"],
+                "event_id": existing_event["id"],
+                "delivery_id": delivery_id,
+                "recorded_events_total": telemetry_data["total_events"]
+            }
+
     # Increment total event counter
     telemetry_data["total_events"] += 1
     
