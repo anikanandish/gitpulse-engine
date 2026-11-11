@@ -8,6 +8,9 @@ from typing import Any, Dict, Optional
 
 DISCORD_WEBHOOK_URL = os.getenv("DISCORD_WEBHOOK_URL")
 SLACK_WEBHOOK_URL = os.getenv("SLACK_WEBHOOK_URL")
+WEBHOOK_FORWARD_URLS = [
+    url.strip() for url in os.getenv("WEBHOOK_FORWARD_URLS", "").split(",") if url.strip()
+]
 MAX_DISPATCH_RETRIES = int(os.getenv("MAX_DISPATCH_RETRIES", "3"))
 RETRY_BACKOFF_FACTOR = float(os.getenv("RETRY_BACKOFF_FACTOR", "0.5"))
 
@@ -81,3 +84,45 @@ def dispatch_notifications(event_type: str, summary: str, details: Optional[Dict
         notify_discord(summary, details)
     if SLACK_WEBHOOK_URL:
         notify_slack(summary, details)
+
+
+def forward_webhook(event_type: str, payload: Dict[str, Any], delivery_id: Optional[str] = None) -> int:
+    """Forward incoming verified webhook payload to downstream URLs (fan-out)."""
+    forward_urls = [
+        url.strip() for url in os.getenv("WEBHOOK_FORWARD_URLS", "").split(",") if url.strip()
+    ] or WEBHOOK_FORWARD_URLS
+    if not forward_urls:
+        return 0
+
+    successful_forwards = 0
+    body = json.dumps(payload).encode("utf-8")
+
+    for url in forward_urls:
+        try:
+            headers = {
+                "Content-Type": "application/json",
+                "User-Agent": "GitPulse-Engine/1.0",
+                "X-GitHub-Event": event_type,
+            }
+            if delivery_id:
+                headers["X-GitHub-Delivery"] = delivery_id
+
+            req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+            with urllib.request.urlopen(req, timeout=3.0) as resp:
+                if resp.status in (200, 201, 202, 204):
+                    successful_forwards += 1
+                    logging.info(f"Forwarded {event_type} webhook to downstream: {url}")
+        except Exception as e:
+            logging.error(f"Failed to forward {event_type} webhook to {url}: {e}")
+            try:
+                import db
+                db.record_dlq(
+                    event_type="forward_failure",
+                    payload={"target_url": url, "event_type": event_type, "delivery_id": delivery_id},
+                    error_reason=str(e),
+                    channel="webhook_forwarder"
+                )
+            except Exception:
+                pass
+    return successful_forwards
+
