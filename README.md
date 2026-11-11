@@ -19,6 +19,8 @@
 
 - **Multi-Event Webhook Ingestion**: Supports `push`, `pull_request`, `issues`, `workflow_run`, `release`, and `ping` GitHub events.
 - **HMAC SHA-256 Signature Verification**: Cryptographically verifies incoming payloads via the `X-Hub-Signature-256` header with constant-time comparison.
+- **Webhook Delivery Deduplication & Idempotency**: Automatically indexes `X-GitHub-Delivery` GUIDs to detect and reject duplicate retried deliveries without double-counting metrics.
+- **Non-Blocking Background Tasks & Fan-Out Forwarding**: Responds to webhooks immediately while dispatching alerts and forwarding payloads to downstream URLs (`WEBHOOK_FORWARD_URLS`) asynchronously.
 - **SQLite Persistence Layer**: Persists full event histories and dynamically calculates telemetry metrics across service restarts.
 - **Advanced Query & Filtering API**: Filter event history by `event_type`, `repository`, `sender`, date ranges (`since`/`until`), with full pagination (`limit`/`offset`).
 - **Event Replay & Dead-Letter Queue (DLQ)**: Failed deliveries are captured in the DLQ, and any ingested event can be replayed on-demand via `POST /events/{id}/replay`.
