@@ -13,6 +13,8 @@
 
 **GitPulse Engine** ingests, validates, stores, and analyzes live GitHub Webhook events in real time. It acts as an automated telemetry pipeline to track repository activity—including commit volume, unique authors, pull requests, issue tracking, CI/CD workflow runs, and releases—with persistent SQLite storage, multi-channel alerts (Discord & Slack), Dead-Letter Queue (DLQ) support, and an interactive live web dashboard.
 
+<img width="571" height="471" alt="image" src="https://github.com/user-attachments/assets/c3fbab9b-b85b-418d-8ed7-f6741c67a623" />
+
 ---
 
 ## Features
