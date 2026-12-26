@@ -4,6 +4,10 @@ import hmac
 import json
 import logging
 import os
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
 from typing import Optional
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, Response
@@ -20,6 +24,7 @@ app = FastAPI(title="GitPulse Webhook Engine")
 import dashboard
 import db
 import notifier
+import digest
 
 # Webhook secret key configuration (from environment)
 WEBHOOK_SECRET = os.getenv("GITHUB_WEBHOOK_SECRET") or os.getenv("WEBHOOK_SECRET")
@@ -68,6 +73,9 @@ def home():
             "analytics_leaderboard": "/analytics/leaderboard",
             "reset_metrics": "/metrics/reset",
             "events": "/events",
+            "digest": "/digest",
+            "digest_view": "/digest/view",
+            "sync": "/sync",
             "events_search": "/events/search?q={query}",
             "events_export": "/events/export?format=json|csv",
             "event_detail": "/events/{event_id}",
@@ -139,6 +147,120 @@ def get_events(
         limit=limit,
         offset=offset
     )
+
+
+@app.get("/digest", response_class=Response)
+def get_digest(user: Optional[str] = None, stale_days: int = 7):
+    """Return a Markdown activity and PR review digest from stored webhook events."""
+    if stale_days < 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="stale_days must be zero or greater")
+    data = db.get_events(limit=10000)
+    events = [db.get_event_by_id(item["id"]) for item in data.get("events", [])]
+    markdown = digest.render_digest([event for event in events if event], stale_days=stale_days, user=user)
+    return Response(content=markdown, media_type="text/markdown")
+
+
+@app.get("/digest/view", response_class=HTMLResponse)
+def get_digest_view(user: Optional[str] = None, stale_days: int = 7):
+    """Show the activity digest in a compact, self-contained dark view."""
+    if stale_days < 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="stale_days must be zero or greater")
+    data = db.get_events(limit=10000)
+    events = [db.get_event_by_id(item["id"]) for item in data.get("events", [])]
+    markdown = digest.render_digest([event for event in events if event], stale_days=stale_days, user=user)
+    return HTMLResponse(content=digest.render_html(markdown, username=user or ""))
+
+
+@app.post("/sync")
+def sync_github_prs(username: str = "anikanandish"):
+    """Sync a user's public pull requests from GitHub Search into event storage."""
+    username = username.strip()
+    if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?", username):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid GitHub username")
+    query = urllib.parse.urlencode({"q": f"type:pr author:{username} is:public", "sort": "updated", "order": "desc", "per_page": 50})
+    headers = {"User-Agent": "gitpulse-engine", "Accept": "application/vnd.github+json"}
+    token = os.getenv("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(f"https://api.github.com/search/issues?{query}", headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"GitHub API returned {exc.code}: {detail}") from exc
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Could not reach GitHub API: {exc}") from exc
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="GitHub API returned invalid JSON") from exc
+
+    synced = 0
+    for item in result.get("items", []):
+        repository_url = item.get("repository_url", "")
+        repo = repository_url.removeprefix("https://api.github.com/repos/")
+        if not repo or repo == repository_url:
+            continue
+        author = (item.get("user") or {}).get("login", username)
+        number = item.get("number")
+        pr = {
+            "number": number,
+            "title": item.get("title", "Pull request"),
+            "html_url": item.get("html_url"),
+            "state": item.get("state", "open"),
+            "created_at": item.get("created_at"),
+            "updated_at": item.get("updated_at"),
+            "user": {"login": author},
+        }
+        payload = {"action": "synced", "repository": {"full_name": repo}, "sender": {"login": author}, "pull_request": pr}
+        updated_at = item.get("updated_at") or item.get("created_at") or datetime.now(timezone.utc).isoformat()
+        delivery_id = f"github-search:{repo}#{number}:{updated_at}"
+        if not db.is_duplicate_delivery(delivery_id):
+            title = pr["title"]
+            db.save_event("pull_request", repo, author, f"PR '{title}' (synced) by {author}", payload,
+                          created_at=updated_at, delivery_id=delivery_id)
+            synced += 1
+
+    events_url = f"https://api.github.com/users/{urllib.parse.quote(username)}/events/public?per_page=100"
+    events_request = urllib.request.Request(events_url, headers=headers)
+    try:
+        with urllib.request.urlopen(events_request, timeout=20) as response:
+            public_events = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"GitHub events API returned {exc.code}: {detail}") from exc
+    except urllib.error.URLError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Could not reach GitHub events API: {exc}") from exc
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="GitHub events API returned invalid JSON") from exc
+
+    synced_pushes = 0
+    for item in public_events:
+        if item.get("type") != "PushEvent":
+            continue
+        repo = (item.get("repo") or {}).get("name")
+        actor = (item.get("actor") or {}).get("login", username)
+        event_id = item.get("id")
+        if not repo or not event_id:
+            continue
+        event_payload = item.get("payload") or {}
+        commits = event_payload.get("commits") or []
+        payload = {
+            "repository": {"full_name": repo},
+            "sender": {"login": actor},
+            "ref": event_payload.get("ref", ""),
+            "commits": commits,
+            "size": event_payload.get("size", len(commits)),
+        }
+        created_at = item.get("created_at") or datetime.now(timezone.utc).isoformat()
+        delivery_id = f"github-push:{event_id}"
+        if not db.is_duplicate_delivery(delivery_id):
+            db.save_event("push", repo, actor, f"Push with {len(commits)} commits by {actor}", payload,
+                          created_at=created_at, delivery_id=delivery_id)
+            synced_pushes += 1
+    return {"status": "success", "username": username, "synced": synced,
+            "synced_prs": synced, "synced_pushes": synced_pushes,
+            "pr_results": len(result.get("items", [])), "public_events": len(public_events),
+            "message": f"Synced {synced} pull requests and {synced_pushes} pushes for @{username}"}
 
 
 @app.get("/events/export")

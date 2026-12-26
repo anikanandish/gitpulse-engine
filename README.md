@@ -70,6 +70,9 @@ flowchart TD
 | `GET` | `/dlq` | Inspect failed notification deliveries and Dead-Letter Queue entries |
 | `POST` | `/dlq/clear` | Clear Dead-Letter Queue records |
 | `POST` | `/webhook` | Ingestion listener for GitHub webhook payloads |
+| `GET` | `/digest` | Markdown PR review and activity digest (`?user=username&stale_days=7`) |
+| `GET` | `/digest/view` | Dark HTML activity digest with a copy button for the contributor follow-up (`?user=username&stale_days=7`) |
+| `POST` | `/sync` | Sync a GitHub user's public PRs and push activity into the event database (`?username=anikanandish`) |
 
 
 ---
@@ -133,6 +136,7 @@ flowchart TD
 |---|---|---|
 | `WEBHOOK_SECRET` | *(None)* | Secret token configured in GitHub Webhooks for HMAC-SHA256 validation |
 | `GITPULSE_DB_FILE` | `gitpulse.db` | Path to SQLite database file |
+| `GITHUB_TOKEN` | *(None)* | Optional token for higher GitHub Search API rate limits during public PR sync |
 | `DISCORD_WEBHOOK_URL` | *(None)* | Optional Discord channel webhook URL for telemetry alerts |
 | `SLACK_WEBHOOK_URL` | *(None)* | Optional Slack incoming webhook URL for telemetry alerts |
 | `WEBHOOK_FORWARD_URLS` | *(None)* | Comma-separated downstream webhook URLs for fan-out proxying |
@@ -171,6 +175,18 @@ Once running, access:
 ---
 
 ## Testing
+
+### PR Review & Activity Digest
+
+The standalone digest reads GitPulse event exports, JSON event arrays, individual webhook payloads, or JSONL logs. The included sample works immediately:
+
+```bash
+python digest.py
+python digest.py --user maya
+python digest.py samples/digest_events.jsonl --stale-days 5
+```
+
+Omit `--user` for the maintainer view. With the server running, request `/digest`, `/digest?user=maya`, or `/digest?stale_days=5` for Markdown output. The HTML page at `/digest/view` includes a **Sync from GitHub** control; synced PRs and public pushes are stored in the same database as webhook events and appear in both digest views. Set `GITHUB_TOKEN` to an optional personal access token to raise GitHub API rate limits.
 
 ### Automated Unit Test Suite
 Run the test suite with Python's built-in `unittest`:
